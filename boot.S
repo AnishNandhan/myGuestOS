@@ -1,21 +1,25 @@
 #define EL1_SCTLR_NO_MMU		0
 #define EL1_SCTLR_WITH_MMU	EL1_SCTLR_NO_MMU | (1 << 0)
+#define XN (1 << 54)
 
 .section ".text.boot"
 
 .global _start
 .global disable_mmu
+.global invalidate_caches
 .global setup_mmu
 .global page_table_init
 .global sp_init
 .global enable_mmu
+.global interrupt_enable
 .global halt
 
 _start:
-   bl disable_mmu
+   // bl disable_mmu    // MMU is already disabled at boot
    bl sp_init
-   bl setup_mmu
-   bl enable_mmu
+   // bl invalidate_caches
+   // bl setup_mmu
+   // bl enable_mmu
    bl main 
    b halt
 
@@ -27,32 +31,55 @@ disable_mmu:
    isb
 	ret
 
-setup_mmu:
-   ldr x1, =0x3228     // 16 MB. 4KB granularity. Inner shareable
-   msr tcr_el1, x1     // Inner write-through cacheable. Outer non-cacheable
+invalidate_caches:
+   mrs x0, sctlr_el1
+   bic x0, x0, #(1 << 2)   // Disable data caching
+   msr sctlr_el1, x0
 
-   ldr x1, =0x4400
-   msr mair_el1, x1
+   mov x0, #0
+   msr csselr_el1, x0
 
-   adr x0, _page_table_level1
-   msr ttbr0_el1, x0
+   mrs x4, ccsidr_el1
+   and x1, x4, #7
+   add x1, x1, #4
+   ldr x3, =0x7fff
+   and x3, x3, x4, lsr #3
+   clz w4, w3
+
+   mov x5, #0
+   way_loop:
+   mov x6, #0
+   set_loop:
+   lsl x7, x5, x4
+   orr x7, x0, x7
+   lsl x8, x6, x1
+   orr x7, x7, x8
+   dc cisw, x7
+   add x6, x6, #1
+   cmp x6, x2
+   ble set_loop
+   add x5, x5, #1
+   cmp x5, x3
+   ble way_loop
+
    ret
 
-   // First entry in Level 1 page table is 
-   // a table descripter pointing to page table level 2
-   ldr x1, =_page_table_level2
-   ldr x2, =0xfffff000
-   and x2, x1, x2
-   orr x2, x2, 0x3
-   str x2, [x0], #8
+setup_mmu:
+   ldr x1, =0x3528     // 16 MB. 4KB granularity. Inner shareable
+   msr tcr_el1, x1     // Inner write-back cacheable. Outer write-back cacheable
+
+   ldr x1, =0xff44f400
+   msr mair_el1, x1
+
+   adr x0, __page_table_level2
+   msr ttbr0_el1, x0
 
    // Level 2 page table points to 2MB blocks
 
-   ldr x0, =_page_table_level2
+   // 12MB OS mem region
+   ldr x2, =0x0000074d
 
-   ldr x2, <block attributes>
-
-   mov x4, #2
+   mov x4, #4
    ldr x5, =0x00200000
 
    loop1:
@@ -61,26 +88,59 @@ setup_mmu:
    subs x4, x4, #1
    bne loop1
 
-   ldr x2, <block attributes>
-   mov x4, #6
-   ldr x5, =0x00200000
+   ldr x2, =0x0080074d
+   orr x2, x2, #XN
+   mov x4, #2
 
-   loop2;
+   loop2:
    str x2, [x0], #8
    add x2, x2, x5
    subs x4, x4, #1
    bne loop2
 
-page_table_init:
+   // 4 MB MMIO region
+   ldr x2, =0x00c00741
+   mov x4, #2
 
+   loop3:
+   str x2, [x0], #8
+   add x2, x2, x5
+   subs x4, x4, #1
+   bne loop3
+
+   ret
+   
+
+page_table_init:
    ret
 
 enable_mmu:
+   // Enable SMPEN bit
+   mrs x0, s3_1_c15_c2_1
+   orr x0, x0, #(0x1 << 6)    // SMP bit
+   msr s3_1_c15_c2_1, x0
+
+   mrs x0, sctlr_el1
+   orr x0, x0, #(0x1 << 2) // The C bit (data cache).
+   orr x0, x0, #(0x1 << 12) // The I bit (instruction cache).
+   orr x0, x0, #0x1 // The M bit (MMU).
+   msr sctlr_el1, x0
+   dsb sy
+   isb
+
    ret
 
+interrupt_enable:
+   // ARM strongly recommends that implemented interrupts are grouped to use the lowest ID numbers and as small a
+   // range of interrupt IDs as possible, because this reduces the number of registers that must be implemented, and that
+   // discovery routines must check.
+   
+   ret
+   
 sp_init:
-   mov spsel, #1
-   ldr sp, =0x200000
+   ldr x1, =0xc00000
+   sub x1, x1, #1
+   mov sp, x1
    ret
 
 halt:
