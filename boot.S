@@ -139,7 +139,6 @@ interrupt_enable:
    
 sp_init:
    ldr x1, =0xc00000
-   sub x1, x1, #1
    mov sp, x1
    ret
 
