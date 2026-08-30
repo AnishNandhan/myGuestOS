@@ -24,6 +24,20 @@
 
 #define VIRTIO_BLK_BASE 0xc01000
 
+void c_irq_handler() {
+    uint32_t int_id = read_gicc_iar();
+    print_str_to_uart("Recevied interrupt.\n");
+    switch (int_id) {
+        case 16:
+            print_str_to_uart("Interrupt ID 16.\n");
+            handle_device_interrupt((void *)VIRTIO_BLK_BASE);
+            break;
+        default:
+            print_str_to_uart("Unknown interrupt id.\n");
+    }
+    write_gicc_eoir(int_id);
+}
+
 void print_char_to_uart(char c) {
     unsigned int write_addr = UART_16550_START + THR_16550;
     __asm__ volatile ("mov x1, %0\n\t"
@@ -62,6 +76,8 @@ void main() {
     if (rc != 0) {
         print_str_to_uart("Error initializing virtio mmio blk device\n");
     }
+    uint8_t buffer[512];
+    rc = read_sector((void*)VIRTIO_BLK_BASE, 1, &buffer);
 
     while (1) {}
 }

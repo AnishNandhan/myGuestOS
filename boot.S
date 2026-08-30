@@ -5,6 +5,7 @@
 .section ".text.boot"
 
 .global _start
+.global init_vector_table
 .global disable_mmu
 .global invalidate_caches
 .global setup_mmu
@@ -14,14 +15,94 @@
 .global interrupt_enable
 .global halt
 
+.balign 0x800
+vector_table_el1:
+curr_el_sp0_sync: // The exception handler for the synchronous
+   eret                 // exception from the current EL using SP0.
+
+.balign 0x80
+curr_el_sp0_irq: // The exception handler for the IRQ exception
+   eret              // from the current EL using SP0.
+
+.balign 0x80
+curr_el_sp0_fiq: // The exception handler for the FIQ exception
+   eret              // from the current EL using SP0.
+
+.balign 0x80
+curr_el_sp0_serror: // The exception handler for the system error
+      eret            // exception from the current EL using SP0.
+
+.balign 0x80
+curr_el_spx_sync: // The exception handler for the synchronous
+      eret            // exception from the current EL using the
+                  // current SP.
+
+.balign 0x80
+curr_el_spx_irq: // The exception handler for IRQ exception
+   b curr_el_spx_irq_handler           // from the current EL using the current SP.
+
+.balign 0x80
+curr_el_spx_fiq: // The exception handler for the FIQ exception
+   eret              // from the current EL using the current SP.
+
+.balign 0x80
+curr_el_spx_serror: // The exception handler for the system error
+   eret                  // exception from the current EL using the
+                     // current SP.
+
+.balign 0x80
+lower_el_aarch64_sync: // The exception handler for the synchronous
+   eret                  // exception from a lower EL (AArch64).
+
+.balign 0x80
+lower_el_aarch64_irq: // The exception handler for the IRQ exception
+   eret                     // from a lower EL (AArch64).
+
+.balign 0x80
+lower_el_aarch64_fiq: // The exception handler for the FIQ exception
+   eret                  // from a lower EL (AArch64).
+
+.balign 0x80
+lower_el_aarch64_serror: // The exception handler for the system error
+   eret                     // exception from a lower EL(AArch64).
+
+.balign 0x80
+lower_el_aarch32_sync: // The exception handler for the synchronous
+   eret                  // exception from a lower EL(AArch32).
+
+.balign 0x80
+lower_el_aarch32_irq: // The exception handler for the IRQ exception
+   eret                     // from a lower EL (AArch32).
+
+.balign 0x80
+lower_el_aarch32_fiq: // The exception handler for the FIQ exception
+   eret                  // from a lower EL (AArch32).
+
+.balign 0x80
+lower_el_aarch32_serror: // The exception handler for the system error
+   eret                     // exception from a lower EL(AArch32).
+
+.balign 4
 _start:
-   // bl disable_mmu    // MMU is already disabled at boot
+   bl init_gic
+   bl init_vector_table
    bl sp_init
    // bl invalidate_caches
    // bl setup_mmu
    // bl enable_mmu
    bl main 
    b halt
+
+init_vector_table:
+   ldr x0, =vector_table_el1
+   msr vbar_el1, x0
+
+   // D, A, I and F bits are initially set in KVM
+   // Clear I (IRQ) and F (FIQ) bits to enable 
+   // IRQs and FIQs
+   msr daifclr, #0x3
+   
+   ret
 
 disable_mmu:
 	ldr x1, =EL1_SCTLR_NO_MMU  
